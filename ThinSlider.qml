@@ -6,6 +6,10 @@ import qs.Commons
 Item {
   id: root
 
+  // Drawn at this share of full size, as the card is.
+  property real zoom: 1
+  function px(n) { return Style.space(n * zoom) }
+
   property real value: 0
   property real maximum: 1
   property real step: 0.05
@@ -22,7 +26,7 @@ Item {
   signal moved(real value)
   signal released(real value)
 
-  implicitHeight: Style.space(16)
+  implicitHeight: root.px(16)
 
   function valueAt(x) {
     var fraction = width > 0 ? Math.max(0, Math.min(1, x / width)) : 0
@@ -34,7 +38,7 @@ Item {
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.verticalCenter: parent.verticalCenter
-    height: Style.space(4)
+    height: root.px(4)
     radius: height / 2
     color: root.trackColor
 
@@ -48,7 +52,7 @@ Item {
   }
 
   Rectangle {
-    width: Style.space(11)
+    width: root.px(11)
     height: width
     radius: width / 2
     color: "#ffffff"

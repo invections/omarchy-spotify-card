@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell.Hyprland
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
 import Quickshell.Widgets
@@ -71,12 +72,74 @@ BarWidget {
 
   function openSpotify() {
     close()
+    var window = findHyprlandWindow()
+    if (window && isHidden(window)) {
+      bringBack(window)
+      return
+    }
     var open = findWindow()
     if (open) open.activate()
     // Not omarchy-launch-spotify: that focuses any window with "spotify" in its
     // title, such as a browser tab.
     else if (bar) bar.run("uwsm-app -- spotify")
   }
+
+  // ------------------------------------------------------- hiding the app
+
+  // Like the minus on a window in Windows: Spotify's window goes, the music
+  // plays on. It waits where Omarchy's own minimize (Super+M) puts windows, so
+  // the dock shows it there and brings it back, and so does Open Spotify.
+  function findHyprlandWindow() {
+    return Hyprland.toplevels.values.find(function(w) {
+      return !!w.wayland && !w.wayland.parent && SpotifyModel.isSpotifyWindow(w.wayland.appId)
+    }) || null
+  }
+  function isHidden(window) {
+    return !!window.workspace && SpotifyModel.isHiddenWorkspace(window.workspace.name)
+  }
+
+  readonly property var spotifyWindow: popupOpen ? findHyprlandWindow() : null
+  // Only from a workspace of its own: not from the scratchpad, nor once hidden.
+  readonly property bool canHide: !!spotifyWindow && !!spotifyWindow.workspace
+    && spotifyWindow.workspace.id >= 1 && SpotifyModel.windowAddress(spotifyWindow.address) !== ""
+
+  function hideSpotify() {
+    if (!canHide) return
+    var window = spotifyWindow
+    var target = "window = \"address:" + SpotifyModel.windowAddress(window.address) + "\""
+    var workspace = window.workspace.id
+    var focused = window.activated
+    Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + SpotifyModel.HIDDEN_WORKSPACE + "\", follow = false, " + target + " })")
+    // Focus would otherwise stay with the hidden window, and the next window
+    // opened would join it there.
+    if (focused) Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + workspace + "\" })")
+  }
+
+  // Back to the workspace in front of the user, as the dock does it: simply
+  // there again, without animating in.
+  property var noAnimAddresses: []
+  function bringBack(window) {
+    var address = SpotifyModel.windowAddress(window.address)
+    var monitor = Hyprland.focusedMonitor
+    var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+    if (address === "" || !(workspace >= 1)) return
+    var target = "window = \"address:" + address + "\""
+    Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
+    Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + workspace + "\", " + target + " })")
+    Hyprland.dispatch("hl.dsp.focus({ " + target + " })")
+    Hyprland.dispatch("hl.dsp.window.alter_zorder({ mode = \"top\", " + target + " })")
+    noAnimAddresses = noAnimAddresses.concat([address])
+    noAnimReset.restart()
+  }
+  function resetNoAnim() {
+    var addresses = noAnimAddresses
+    noAnimAddresses = []
+    for (var i = 0; i < addresses.length; i++)
+      Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"unset\", window = \"address:" + addresses[i] + "\" })")
+  }
+  Timer { id: noAnimReset; interval: 400; onTriggered: root.resetNoAnim() }
+  // A reload within those 400ms must not leave the animation off.
+  Component.onDestruction: resetNoAnim()
 
   // Players don't announce their position, so it is read while the card shows.
   property real position: 0
@@ -183,20 +246,27 @@ BarWidget {
 
   // -------------------------------------------------------------- the card
 
+  // The card's size, as a share of full size: omarchy bar set <id> cardScale 0.75
+  readonly property real cardZoom: {
+    var value = Number(root.setting("cardScale", 1))
+    return isFinite(value) && value > 0 ? Math.max(0.5, Math.min(1.5, value)) : 1
+  }
+
   PopupCard {
     id: popup
     anchorItem: root
     bar: root.bar
     owner: root
     open: root.popupOpen
-    padding: Style.space(18)
+    padding: Style.space(18 * root.cardZoom)
     borderSpec: Border.flat("#24ffffff", 1)
-    contentWidth: popup.fittedContentWidth(Style.space(610))
+    contentWidth: popup.fittedContentWidth(Style.space(610 * root.cardZoom))
     contentHeight: popup.fittedContentHeight(card.implicitHeight)
 
     PlayerCard {
       id: card
       anchors.fill: parent
+      zoom: root.cardZoom
 
       // PopupCard takes its background and corners from the theme. This card
       // is black and round in every theme, like the Mac's, so its surface is
@@ -206,7 +276,7 @@ BarWidget {
         var surface = parent ? parent.parent : null
         if (!surface || !("radius" in surface) || !("borderSpec" in surface)) return
         surface.color = "#121212"
-        surface.radius = Style.space(28)
+        surface.radius = Style.space(28 * root.cardZoom)
       }
 
       texts: strings
@@ -224,6 +294,7 @@ BarWidget {
       canNext: !!root.player && root.player.canGoNext
       canToggle: !!root.player && (root.player.canTogglePlaying || root.player.canPlay || root.player.canPause)
       canLike: root.canLike
+      canHide: root.canHide
       shuffleSupported: !!root.player && root.player.shuffleSupported
       shuffle: shuffleSupported && root.player.shuffle
       repeatSupported: !!root.player && root.player.loopSupported
@@ -250,6 +321,7 @@ BarWidget {
       onSetVolume: function(value) { root.setVolume(value) }
       onToggleMute: root.toggleMute()
       onOpenSpotify: root.openSpotify()
+      onHideSpotify: root.hideSpotify()
     }
   }
 }

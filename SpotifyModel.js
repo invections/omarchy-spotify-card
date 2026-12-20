@@ -41,6 +41,22 @@ function isSpotifyWindow(appId) {
   return /^(com\.)?spotify(\.client)?$/i.test(String(appId || ""))
 }
 
+// Where Omarchy's own minimize (Super+M) keeps windows. The dock shows them
+// there and brings them back.
+var HIDDEN_WORKSPACE = "special:minimized"
+
+function isHiddenWorkspace(name) {
+  return String(name || "") === HIDDEN_WORKSPACE
+}
+
+// A Hyprland window address as dispatchers take it, or "" if it isn't one, so
+// nothing else ends up in a dispatch.
+function windowAddress(value) {
+  var address = String(value || "").trim()
+  if (address !== "" && !/^0x/i.test(address)) address = "0x" + address
+  return /^0x[0-9a-f]{1,16}$/i.test(address) ? address : ""
+}
+
 function toHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255
   var max = Math.max(r, g, b), min = Math.min(r, g, b), range = max - min
@@ -94,6 +110,9 @@ if (typeof module !== "undefined") {
     formatTime: formatTime,
     coverColor: coverColor,
     findPlayer: findPlayer,
-    isSpotifyWindow: isSpotifyWindow
+    isSpotifyWindow: isSpotifyWindow,
+    HIDDEN_WORKSPACE: HIDDEN_WORKSPACE,
+    isHiddenWorkspace: isHiddenWorkspace,
+    windowAddress: windowAddress
   }
 }

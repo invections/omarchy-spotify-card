@@ -19,6 +19,19 @@ test("knows the Spotify window", () => {
   for (const id of ["chromium", "chrome-open.spotify.com__-Default", "", null]) assert.equal(m.isSpotifyWindow(id), false)
 })
 
+test("knows where a hidden window waits", () => {
+  assert.equal(m.isHiddenWorkspace("special:minimized"), true)
+  for (const name of ["1", "special:scratchpad", "special", "", null]) assert.equal(m.isHiddenWorkspace(name), false)
+})
+
+test("only puts a window address in a dispatch", () => {
+  assert.equal(m.windowAddress("0x55d1c2a0b3f0"), "0x55d1c2a0b3f0")
+  assert.equal(m.windowAddress("55d1c2a0b3f0"), "0x55d1c2a0b3f0")
+  assert.equal(m.windowAddress(" 0xABC "), "0xABC")
+  for (const value of ["", null, "0x", "0x12 }) ", "class:spotify", "0x12\"", "0x" + "f".repeat(17)])
+    assert.equal(m.windowAddress(value), "")
+})
+
 test("formats times", () => {
   assert.equal(m.formatTime(32.9), "0:32")
   assert.equal(m.formatTime(571), "9:31")

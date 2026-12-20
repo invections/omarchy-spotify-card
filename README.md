@@ -13,6 +13,7 @@ progress bar takes its color from the cover of the song you're playing.
 - **Colors from the cover:** the progress bar picks the color that stands out most. Black and white covers get a light gray.
 - **A heart** to like the song without leaving what you're doing.
 - **Open Spotify** starts the app, or jumps to its window.
+- **A minus** beside it hides the window, like minimizing in Windows: the music plays on. It waits in the dock, the same as Super+M, and Open Spotify or the dock brings it back.
 
 ![The progress bar follows the cover](screenshots/cover-colors.png)
 
@@ -55,6 +56,13 @@ Titles are cut off at 190 pixels. To give them more room:
 
 ```bash
 omarchy bar set invections.spotify-card maxWidth 260 --json
+```
+
+To make the card smaller or bigger, set its size as a share of full size,
+from 0.5 to 1.5 (here three quarters):
+
+```bash
+omarchy bar set invections.spotify-card cardScale 0.75 --json
 ```
 
 The card speaks English and Dutch and follows your Omarchy language. Other

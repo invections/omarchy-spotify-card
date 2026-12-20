@@ -5,9 +5,13 @@ import qs.Commons
 Item {
   id: root
 
+  // Drawn at this share of full size, as the card is.
+  property real zoom: 1
+  function px(n) { return Style.space(n * zoom) }
+
   property string glyph: ""
-  property real size: Style.space(30)
-  property real glyphSize: Style.space(20)
+  property real size: root.px(30)
+  property real glyphSize: root.px(20)
   property color glyphColor: "#ffffff"
   property color fill: "transparent"
   // A small dot under the glyph, as Spotify marks shuffle and repeat.
@@ -44,7 +48,7 @@ Item {
     visible: root.marked
     anchors.horizontalCenter: parent.horizontalCenter
     anchors.bottom: parent.bottom
-    width: Style.space(4)
+    width: root.px(4)
     height: width
     radius: width / 2
     color: root.glyphColor
