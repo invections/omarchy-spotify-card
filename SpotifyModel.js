@@ -20,18 +20,27 @@ function safeArtUrl(value) {
   return url.length <= 2048 && /^https:\/\/([a-z0-9-]+\.)*(scdn\.co|spotifycdn\.com)\/[^\s]*$/i.test(url) ? url : ""
 }
 
-// The widget fetches covers itself, so their size is checked before anything
-// decodes them. Spotify's are JPEGs of 640 pixels, about 150 kB.
+// The widget fetches covers itself, so their size is capped while they arrive
+// and checked before anything decodes them. Spotify's are JPEGs of 640
+// pixels, about 150 kB.
 var MAX_COVER_BYTES = 2 * 1024 * 1024
 var MAX_COVER_SIDE = 2048
 
-// Whether a Content-Length header promises a small enough cover. A response
-// that doesn't say how long it is isn't taken.
-function coverLengthOk(header) {
-  var text = String(header === undefined || header === null ? "" : header).trim()
-  if (!/^[0-9]{1,10}$/.test(text)) return false
-  var length = Number(text)
-  return length > 0 && length <= MAX_COVER_BYTES
+// The command that fetches a cover, as argv for a Process. The bytes are
+// counted as they arrive, whatever the server says or sends: curl refuses a
+// Content-Length over MAX_COVER_BYTES and stops a body once it runs past
+// that, and head passes on at most MAX_COVER_BYTES + 1 bytes and then closes
+// the pipe, which ends curl at its next write. Nothing past the limit is
+// kept, only curl's and the pipe's own small, fixed buffers fill. The URL is
+// an argument, never part of the script. -q skips any ~/.curlrc, --globoff
+// keeps [ ] and { } in the URL literal, and without --compressed nothing is
+// unpacked. It prints the bytes as base64, for coverDataUrl().
+function coverFetchCommand(url) {
+  return ["bash", "-c",
+    "set -o pipefail; curl -q --fail --silent --globoff --proto =https --proto-redir =https --max-redirs 3"
+      + " --connect-timeout 5 --max-time 15 --max-filesize \"$2\" --url \"$1\""
+      + " | head -c \"$3\" | base64 -w 0",
+    "spotify-card-cover", String(url), String(MAX_COVER_BYTES), String(MAX_COVER_BYTES + 1)]
 }
 
 function readUint32(bytes, at) {
@@ -69,25 +78,36 @@ function imageInfo(bytes) {
 }
 
 var BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+// The longest base64 a cover of MAX_COVER_BYTES + 1 bytes prints.
+var MAX_COVER_BASE64 = Math.ceil((MAX_COVER_BYTES + 1) / 3) * 4
 
-function toBase64(bytes) {
-  var out = []
-  for (var i = 0; i < bytes.length; i += 3) {
-    var left = bytes.length - i
-    var n = bytes[i] * 65536 + (left > 1 ? bytes[i + 1] * 256 : 0) + (left > 2 ? bytes[i + 2] : 0)
-    out.push(BASE64.charAt(n >> 18 & 63) + BASE64.charAt(n >> 12 & 63)
-      + (left > 1 ? BASE64.charAt(n >> 6 & 63) : "=") + (left > 2 ? BASE64.charAt(n & 63) : "="))
+// Base64 as bytes; null for anything that isn't strict base64.
+function fromBase64(text) {
+  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return null
+  var pad = text.charAt(text.length - 1) !== "=" ? 0 : text.charAt(text.length - 2) === "=" ? 2 : 1
+  var bytes = new Uint8Array(text.length / 4 * 3 - pad)
+  var at = 0
+  for (var i = 0; i < text.length; i += 4) {
+    var n = BASE64.indexOf(text.charAt(i)) * 262144 + BASE64.indexOf(text.charAt(i + 1)) * 4096
+      + Math.max(0, BASE64.indexOf(text.charAt(i + 2))) * 64 + Math.max(0, BASE64.indexOf(text.charAt(i + 3)))
+    bytes[at++] = n >> 16 & 255
+    if (at < bytes.length) bytes[at++] = n >> 8 & 255
+    if (at < bytes.length) bytes[at++] = n & 255
   }
-  return out.join("")
+  return bytes
 }
 
-// A fetched cover as a data: URL to decode from memory, or "" when it is too
-// large, not a JPEG or PNG, or more than MAX_COVER_SIDE pixels a side.
-function coverDataUrl(bytes) {
+// What coverFetchCommand() printed, as a data: URL to decode from memory, or
+// "" when it is too long, not a JPEG or PNG, or more than MAX_COVER_SIDE
+// pixels a side. The bytes are checked before anything decodes them.
+function coverDataUrl(printed) {
+  var text = String(printed === undefined || printed === null ? "" : printed).trim()
+  if (text.length === 0 || text.length > MAX_COVER_BASE64) return ""
+  var bytes = fromBase64(text)
   if (!bytes || bytes.length === 0 || bytes.length > MAX_COVER_BYTES) return ""
   var info = imageInfo(bytes)
   if (!info || info.width < 1 || info.height < 1 || info.width > MAX_COVER_SIDE || info.height > MAX_COVER_SIDE) return ""
-  return "data:" + info.type + ";base64," + toBase64(bytes)
+  return "data:" + info.type + ";base64," + text
 }
 
 function formatTime(seconds) {
@@ -179,9 +199,9 @@ if (typeof module !== "undefined") {
     safeArtUrl: safeArtUrl,
     MAX_COVER_BYTES: MAX_COVER_BYTES,
     MAX_COVER_SIDE: MAX_COVER_SIDE,
-    coverLengthOk: coverLengthOk,
+    coverFetchCommand: coverFetchCommand,
     imageInfo: imageInfo,
-    toBase64: toBase64,
+    fromBase64: fromBase64,
     coverDataUrl: coverDataUrl,
     formatTime: formatTime,
     coverColor: coverColor,

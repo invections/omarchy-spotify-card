@@ -3,6 +3,9 @@ const test = require("node:test")
 const assert = require("node:assert")
 const fs = require("node:fs")
 const path = require("node:path")
+const http = require("node:http")
+const zlib = require("node:zlib")
+const { spawn, spawnSync } = require("node:child_process")
 const m = require("../SpotifyModel.js")
 
 const spotify = { dbusName: "org.mpris.MediaPlayer2.spotify", trackTitle: "High Hopes" }
@@ -59,12 +62,6 @@ function png(width, height) {
     ...be(width), ...be(height), 8, 6, 0, 0, 0])
 }
 
-test("only takes a cover whose length is known and small", () => {
-  for (const ok of ["141721", " 1 ", String(m.MAX_COVER_BYTES)]) assert.equal(m.coverLengthOk(ok), true)
-  for (const bad of [String(m.MAX_COVER_BYTES + 1), "0", "", null, undefined, "-5", "1e3", "12, 13", "99999999999"])
-    assert.equal(m.coverLengthOk(bad), false)
-})
-
 test("reads a cover's size without decoding it", () => {
   assert.deepEqual(m.imageInfo(jpeg(640, 480)), { type: "image/jpeg", width: 640, height: 480 })
   // An APP1 segment, such as Exif with its own thumbnail, is skipped over.
@@ -78,22 +75,137 @@ test("reads a cover's size without decoding it", () => {
     assert.equal(m.imageInfo(bad), null)
 })
 
-test("encodes base64 as node does", () => {
+const b64 = (bytes) => Buffer.from(bytes).toString("base64")
+
+test("decodes base64 as node does, and nothing else", () => {
   for (const length of [0, 1, 2, 3, 4, 5, 255, 256]) {
     const bytes = Uint8Array.from({ length }, (_, i) => (i * 37 + 11) & 255)
-    assert.equal(m.toBase64(bytes), Buffer.from(bytes).toString("base64"))
+    assert.deepEqual(m.fromBase64(b64(bytes)), bytes)
   }
+  for (const bad of ["abc", "ab=c", "a===", "ab c", "<svg/>", "YQ==YQ=="]) assert.equal(m.fromBase64(bad), null)
 })
 
 test("turns only small JPEGs and PNGs into data URLs", () => {
   const cover = jpeg(640, 640)
-  assert.equal(m.coverDataUrl(cover), "data:image/jpeg;base64," + Buffer.from(cover).toString("base64"))
-  assert.match(m.coverDataUrl(png(2048, 2048)), /^data:image\/png;base64,/)
-  for (const bad of [jpeg(2049, 640), jpeg(640, 30000), png(100000, 100000), jpeg(0, 640), png(1, 0), null])
+  assert.equal(m.coverDataUrl(b64(cover)), "data:image/jpeg;base64," + b64(cover))
+  assert.equal(m.coverDataUrl(" " + b64(cover) + "\n"), "data:image/jpeg;base64," + b64(cover))
+  assert.match(m.coverDataUrl(b64(png(2048, 2048))), /^data:image\/png;base64,/)
+  for (const bad of [jpeg(2049, 640), jpeg(640, 30000), png(100000, 100000), jpeg(0, 640), png(1, 0)])
+    assert.equal(m.coverDataUrl(b64(bad)), "")
+  for (const bad of ["", null, undefined, "not base64!", b64(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"))])
     assert.equal(m.coverDataUrl(bad), "")
+  // One byte over the limit, as head lets through to show it was cut off.
   const tooLong = new Uint8Array(m.MAX_COVER_BYTES + 1)
   tooLong.set(jpeg(64, 64))
-  assert.equal(m.coverDataUrl(tooLong), "")
+  assert.equal(m.coverDataUrl(b64(tooLong)), "")
+  const atLimit = new Uint8Array(m.MAX_COVER_BYTES)
+  atLimit.set(jpeg(64, 64))
+  assert.match(m.coverDataUrl(b64(atLimit)), /^data:image\/jpeg;base64,/)
+})
+
+test("fetches covers with a fixed command that caps the bytes", () => {
+  const url = "https://i.scdn.co/image/a'b\"$(touch /tmp/x)`id`[1-2]{a,b} --output /tmp/y"
+  const argv = m.coverFetchCommand(url)
+  assert.equal(argv[0], "bash")
+  assert.equal(argv[1], "-c")
+  // The URL is an argument of the script, never inside it.
+  assert.deepEqual(argv.slice(3), ["spotify-card-cover", url, String(m.MAX_COVER_BYTES), String(m.MAX_COVER_BYTES + 1)])
+  const script = argv[2]
+  assert.ok(!script.includes("scdn"))
+  assert.match(script, /^set -o pipefail; curl -q /)
+  for (const flag of ["--fail", "--globoff", "--proto =https", "--proto-redir =https", "--max-time 15",
+    '--max-filesize "$2"', '--url "$1"', '| head -c "$3" |', "base64 -w 0"])
+    assert.ok(script.includes(flag), flag)
+  assert.ok(!script.includes("--compressed"))
+})
+
+// The real command, run against a server on this machine. The command only
+// speaks HTTPS and the test server HTTP, so only that flag is swapped.
+const canRun = ["bash", "curl", "head", "base64"].every(cmd => spawnSync("bash", ["-c", "command -v " + cmd]).status === 0)
+
+function serve(handler) {
+  return new Promise(resolve => {
+    const server = http.createServer(handler)
+    server.listen(0, "127.0.0.1", () => resolve(server))
+  })
+}
+
+function fetchFrom(server, pathname, change = script => script) {
+  const argv = m.coverFetchCommand("http://127.0.0.1:" + server.address().port + pathname)
+  argv[2] = change(argv[2].replace(/=https/g, "=http"))
+  assert.ok(!argv[2].includes("=https"))
+  return new Promise(resolve => {
+    const started = Date.now()
+    const child = spawn(argv[0], argv.slice(1))
+    let out = ""
+    child.stdout.on("data", chunk => { out += chunk })
+    child.on("close", code => resolve({ code, out, seconds: (Date.now() - started) / 1000 }))
+  })
+}
+
+test("cuts off a cover that runs past the limit while it arrives", { skip: !canRun }, async () => {
+  const cover = Buffer.from(jpeg(640, 640))
+  const requests = []
+  const server = await serve((req, res) => {
+    requests.push(req.url)
+    if (req.url === "/cover") {
+      // No Content-Length: sent in chunks.
+      res.writeHead(200, { "Content-Type": "image/jpeg" })
+      res.end(cover)
+    } else if (req.url === "/endless") {
+      // No Content-Length, and it never ends on its own.
+      res.writeHead(200, { "Content-Type": "image/jpeg" })
+      const chunk = Buffer.alloc(64 * 1024, 0xab)
+      chunk.set(cover)
+      const pump = () => { while (!res.destroyed && res.write(chunk)) {} }
+      res.on("drain", pump)
+      pump()
+    } else if (req.url === "/says-big") {
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": String(50 * 1024 * 1024) })
+      res.write(cover)
+    } else if (req.url === "/gzip") {
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Encoding": "gzip" })
+      res.end(zlib.gzipSync(cover))
+    } else {
+      res.writeHead(404)
+      res.end()
+    }
+  })
+  try {
+    const ok = await fetchFrom(server, "/cover")
+    assert.equal(ok.code, 0)
+    assert.equal(m.coverDataUrl(ok.out), "data:image/jpeg;base64," + cover.toString("base64"))
+
+    // curl stops the body at the limit itself and fails, so CoverLoader,
+    // which only takes the output of a fetch that succeeded, refuses it.
+    const endless = await fetchFrom(server, "/endless")
+    assert.notEqual(endless.code, 0)   // 63: curl 8.4 and later stop at the limit themselves
+    assert.ok(endless.out.length <= Math.ceil((m.MAX_COVER_BYTES + 1) / 3) * 4, "kept " + endless.out.length)
+    assert.ok(endless.seconds < 10, "stopped by the cap, not the timeout")
+
+    // Without curl's own limit, head still cuts it off at one byte over,
+    // which coverDataUrl refuses too.
+    const headOnly = await fetchFrom(server, "/endless", script => script.replace('--max-filesize "$2" ', ""))
+    assert.notEqual(headOnly.code, 0)
+    assert.equal(m.fromBase64(headOnly.out).length, m.MAX_COVER_BYTES + 1)
+    assert.ok(headOnly.seconds < 10, "stopped by head, not the timeout")
+    assert.equal(m.coverDataUrl(headOnly.out), "")
+
+    const saysBig = await fetchFrom(server, "/says-big")
+    assert.notEqual(saysBig.code, 0)
+    assert.equal(saysBig.out, "")
+
+    // Not unpacked: the gzip bytes are no JPEG.
+    const gzip = await fetchFrom(server, "/gzip")
+    assert.equal(m.coverDataUrl(gzip.out), "")
+
+    const glob = await fetchFrom(server, "/x[1-2]")
+    assert.notEqual(glob.code, 0)
+    assert.equal(requests.filter(u => u.startsWith("/x")).length, 1, "brackets stay literal")
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
 })
 
 test("covers reach images only after CoverLoader checked them", () => {
@@ -104,10 +216,10 @@ test("covers reach images only after CoverLoader checked them", () => {
   assert.match(bar, /artUrl: popup\.visible \? cover\.source : ""/)
   const loader = fs.readFileSync(path.join(__dirname, "..", "CoverLoader.qml"), "utf8")
   assert.match(loader, /SpotifyModel\.safeArtUrl\(url\)/)
-  assert.match(loader, /SpotifyModel\.coverLengthOk\(/)
-  assert.match(loader, /SpotifyModel\.coverDataUrl\(/)
-  // Aborting inside the request's own callback crashes Qt, so it waits there.
-  assert.match(loader, /coverLengthOk\([^\n]*\)\) root\.stop\(true\)/)
+  assert.match(loader, /SpotifyModel\.coverFetchCommand\(wanted\)/)
+  assert.match(loader, /SpotifyModel\.coverDataUrl\(printed\)/)
+  // Qt's XMLHttpRequest buffers a whole response before it can be checked.
+  assert.doesNotMatch(loader, /new XMLHttpRequest/)
 })
 
 test("takes the bar's color from the cover", () => {

@@ -26,6 +26,7 @@ progress bar takes its color from the cover of the song you're playing.
 
 - Omarchy 4.6 (built and tested on 4.6.1)
 - The Spotify desktop app, package `spotify` in the Omarchy repository
+- `curl`, `bash` and coreutils, which every Omarchy install has
 
 The Spotify web app is not supported: browsers don't pass on shuffle, repeat or
 Spotify's own volume. There is nothing else to set up, no account keys and no
@@ -76,9 +77,9 @@ languages are welcome: add a file to `i18n/`.
 ## What it does on your computer
 
 - Reads and controls Spotify over MPRIS, the standard for media players.
-- Loads cover art over HTTPS, only from Spotify's image servers (`scdn.co` and `spotifycdn.com`). It fetches each cover itself and only shows one the server says is at most 2 MB, that is a JPEG or PNG of at most 2048 pixels a side. The bar and the card decode it at the size they draw it.
+- Loads cover art over HTTPS, only from Spotify's image servers (`scdn.co` and `spotifycdn.com`). It fetches each cover with `curl` piped through `head -c`, which stops after 2 MB whatever the server says or sends, and only shows a JPEG or PNG of at most 2048 pixels a side. The bar and the card decode it at the size they draw it.
 - Moves Spotify's window to Omarchy's minimized workspace when you click the minus, and back when you open it again, through Hyprland.
-- Runs two fixed commands, only when you click: `hyprctl dispatch` for the heart and `uwsm-app -- spotify` to start Spotify.
+- Runs fixed commands only: for each new cover `bash -c` with `curl`, `head` and `base64`, the cover's URL passed as an argument; and only when you click, `hyprctl dispatch` for the heart and `uwsm-app -- spotify` to start Spotify.
 - Writes no files, changes none of your settings and collects nothing.
 
 ## Remove

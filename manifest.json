@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "invections.spotify-card",
   "name": "Spotify Card",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "author": "invections",
   "license": "MIT",
   "description": "Spotify in the bar, with a Mac-style player card whose progress bar takes the color of the cover",
