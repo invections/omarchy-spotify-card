@@ -1,0 +1,7 @@
+{
+  "nothingPlaying": "Nothing playing",
+  "nothingPlayingHint": "Start a song in Spotify and it shows up here.",
+  "openSpotify": "Open Spotify",
+  "tooltip.idle": "Spotify",
+  "tooltip.track": "%1 — %2"
+}

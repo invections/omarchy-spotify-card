@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "invections.spotify-card",
+  "name": "Spotify Card",
+  "version": "1.0.0",
+  "author": "invections",
+  "license": "MIT",
+  "description": "Spotify in the bar, with a Mac-style player card whose progress bar takes the color of the cover",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Spotify Card",
+    "description": "Spotify in the bar, with a Mac-style player card whose progress bar takes the color of the cover",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "centerEnd"
+  }
+}
