@@ -47,6 +47,69 @@ test("only loads covers from safe places", () => {
     assert.equal(m.safeArtUrl(bad), "")
 })
 
+// The first bytes of a JPEG: an APP0 segment, then a frame of width by height.
+function jpeg(width, height, extra = []) {
+  return Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...Array(14).fill(0), ...extra,
+    0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255, 0x03, ...Array(9).fill(0),
+    0xff, 0xda, 0x00, 0x0c])
+}
+function png(width, height) {
+  const be = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]
+  return Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+    ...be(width), ...be(height), 8, 6, 0, 0, 0])
+}
+
+test("only takes a cover whose length is known and small", () => {
+  for (const ok of ["141721", " 1 ", String(m.MAX_COVER_BYTES)]) assert.equal(m.coverLengthOk(ok), true)
+  for (const bad of [String(m.MAX_COVER_BYTES + 1), "0", "", null, undefined, "-5", "1e3", "12, 13", "99999999999"])
+    assert.equal(m.coverLengthOk(bad), false)
+})
+
+test("reads a cover's size without decoding it", () => {
+  assert.deepEqual(m.imageInfo(jpeg(640, 480)), { type: "image/jpeg", width: 640, height: 480 })
+  // An APP1 segment, such as Exif with its own thumbnail, is skipped over.
+  assert.deepEqual(m.imageInfo(jpeg(300, 300, [0xff, 0xe1, 0x00, 0x08, 0xff, 0xc0, 0, 0, 0, 0])),
+    { type: "image/jpeg", width: 300, height: 300 })
+  assert.deepEqual(m.imageInfo(png(64, 32)), { type: "image/png", width: 64, height: 32 })
+  const gif = Uint8Array.from([...Buffer.from("GIF89a"), 1, 0, 1, 0, ...Array(20).fill(0)])
+  const svg = Uint8Array.from(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg' width='9999'/>"))
+  const noFrame = Uint8Array.from([0xff, 0xd8, 0xff, 0xda, 0x00, 0x0c, ...Array(30).fill(0)])
+  for (const bad of [gif, svg, noFrame, jpeg(640, 640).slice(0, 23), new Uint8Array(0), null])
+    assert.equal(m.imageInfo(bad), null)
+})
+
+test("encodes base64 as node does", () => {
+  for (const length of [0, 1, 2, 3, 4, 5, 255, 256]) {
+    const bytes = Uint8Array.from({ length }, (_, i) => (i * 37 + 11) & 255)
+    assert.equal(m.toBase64(bytes), Buffer.from(bytes).toString("base64"))
+  }
+})
+
+test("turns only small JPEGs and PNGs into data URLs", () => {
+  const cover = jpeg(640, 640)
+  assert.equal(m.coverDataUrl(cover), "data:image/jpeg;base64," + Buffer.from(cover).toString("base64"))
+  assert.match(m.coverDataUrl(png(2048, 2048)), /^data:image\/png;base64,/)
+  for (const bad of [jpeg(2049, 640), jpeg(640, 30000), png(100000, 100000), jpeg(0, 640), png(1, 0), null])
+    assert.equal(m.coverDataUrl(bad), "")
+  const tooLong = new Uint8Array(m.MAX_COVER_BYTES + 1)
+  tooLong.set(jpeg(64, 64))
+  assert.equal(m.coverDataUrl(tooLong), "")
+})
+
+test("covers reach images only after CoverLoader checked them", () => {
+  const bar = fs.readFileSync(path.join(__dirname, "..", "BarWidget.qml"), "utf8")
+  const direct = bar.split("\n").filter(line => /root\.artUrl\b/.test(line) && !/^\s*readonly property/.test(line))
+  assert.deepEqual(direct.map(line => line.trim()), ['url: root.showsTrack || root.popupOpen ? root.artUrl : ""'])
+  assert.match(bar, /url: root\.showsTrack \? cover\.source : ""/)
+  assert.match(bar, /artUrl: popup\.visible \? cover\.source : ""/)
+  const loader = fs.readFileSync(path.join(__dirname, "..", "CoverLoader.qml"), "utf8")
+  assert.match(loader, /SpotifyModel\.safeArtUrl\(url\)/)
+  assert.match(loader, /SpotifyModel\.coverLengthOk\(/)
+  assert.match(loader, /SpotifyModel\.coverDataUrl\(/)
+  // Aborting inside the request's own callback crashes Qt, so it waits there.
+  assert.match(loader, /coverLengthOk\([^\n]*\)\) root\.stop\(true\)/)
+})
+
 test("takes the bar's color from the cover", () => {
   const cover = (...parts) => parts.flatMap(([n, ...rgb]) => Array(n).fill([...rgb, 255]).flat())
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))

@@ -20,6 +20,76 @@ function safeArtUrl(value) {
   return url.length <= 2048 && /^https:\/\/([a-z0-9-]+\.)*(scdn\.co|spotifycdn\.com)\/[^\s]*$/i.test(url) ? url : ""
 }
 
+// The widget fetches covers itself, so their size is checked before anything
+// decodes them. Spotify's are JPEGs of 640 pixels, about 150 kB.
+var MAX_COVER_BYTES = 2 * 1024 * 1024
+var MAX_COVER_SIDE = 2048
+
+// Whether a Content-Length header promises a small enough cover. A response
+// that doesn't say how long it is isn't taken.
+function coverLengthOk(header) {
+  var text = String(header === undefined || header === null ? "" : header).trim()
+  if (!/^[0-9]{1,10}$/.test(text)) return false
+  var length = Number(text)
+  return length > 0 && length <= MAX_COVER_BYTES
+}
+
+function readUint32(bytes, at) {
+  return bytes[at] * 16777216 + bytes[at + 1] * 65536 + bytes[at + 2] * 256 + bytes[at + 3]
+}
+
+// The type and size a JPEG or PNG gives in its header, read without decoding
+// it; null for anything else.
+function imageInfo(bytes) {
+  if (!bytes || bytes.length < 24) return null
+  var png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (png.every(function(byte, i) { return bytes[i] === byte })) {
+    if (String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]) !== "IHDR") return null
+    return { type: "image/png", width: readUint32(bytes, 16), height: readUint32(bytes, 20) }
+  }
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null
+  // A JPEG's segments, up to the frame header that holds its height and width.
+  var i = 2
+  while (i + 3 < bytes.length) {
+    if (bytes[i] !== 0xff) return null
+    var marker = bytes[i + 1]
+    if (marker === 0xff) { i += 1; continue }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue }
+    // The end, or image data, before any frame header.
+    if (marker === 0xd9 || marker === 0xda) return null
+    var length = bytes[i + 2] * 256 + bytes[i + 3]
+    if (length < 2) return null
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (i + 8 >= bytes.length) return null
+      return { type: "image/jpeg", height: bytes[i + 5] * 256 + bytes[i + 6], width: bytes[i + 7] * 256 + bytes[i + 8] }
+    }
+    i += 2 + length
+  }
+  return null
+}
+
+var BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+function toBase64(bytes) {
+  var out = []
+  for (var i = 0; i < bytes.length; i += 3) {
+    var left = bytes.length - i
+    var n = bytes[i] * 65536 + (left > 1 ? bytes[i + 1] * 256 : 0) + (left > 2 ? bytes[i + 2] : 0)
+    out.push(BASE64.charAt(n >> 18 & 63) + BASE64.charAt(n >> 12 & 63)
+      + (left > 1 ? BASE64.charAt(n >> 6 & 63) : "=") + (left > 2 ? BASE64.charAt(n & 63) : "="))
+  }
+  return out.join("")
+}
+
+// A fetched cover as a data: URL to decode from memory, or "" when it is too
+// large, not a JPEG or PNG, or more than MAX_COVER_SIDE pixels a side.
+function coverDataUrl(bytes) {
+  if (!bytes || bytes.length === 0 || bytes.length > MAX_COVER_BYTES) return ""
+  var info = imageInfo(bytes)
+  if (!info || info.width < 1 || info.height < 1 || info.width > MAX_COVER_SIDE || info.height > MAX_COVER_SIDE) return ""
+  return "data:" + info.type + ";base64," + toBase64(bytes)
+}
+
 function formatTime(seconds) {
   var total = Number(seconds)
   if (!isFinite(total) || total < 0) total = 0
@@ -107,6 +177,12 @@ if (typeof module !== "undefined") {
   module.exports = {
     cleanText: cleanText,
     safeArtUrl: safeArtUrl,
+    MAX_COVER_BYTES: MAX_COVER_BYTES,
+    MAX_COVER_SIDE: MAX_COVER_SIDE,
+    coverLengthOk: coverLengthOk,
+    imageInfo: imageInfo,
+    toBase64: toBase64,
+    coverDataUrl: coverDataUrl,
     formatTime: formatTime,
     coverColor: coverColor,
     findPlayer: findPlayer,

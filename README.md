@@ -76,7 +76,8 @@ languages are welcome: add a file to `i18n/`.
 ## What it does on your computer
 
 - Reads and controls Spotify over MPRIS, the standard for media players.
-- Loads cover art over HTTPS, only from Spotify's image servers (`scdn.co` and `spotifycdn.com`).
+- Loads cover art over HTTPS, only from Spotify's image servers (`scdn.co` and `spotifycdn.com`). It fetches each cover itself and only shows one the server says is at most 2 MB, that is a JPEG or PNG of at most 2048 pixels a side. The bar and the card decode it at the size they draw it.
+- Moves Spotify's window to Omarchy's minimized workspace when you click the minus, and back when you open it again, through Hyprland.
 - Runs two fixed commands, only when you click: `hyprctl dispatch` for the heart and `uwsm-app -- spotify` to start Spotify.
 - Writes no files, changes none of your settings and collects nothing.
 

@@ -50,6 +50,13 @@ BarWidget {
   readonly property string artist: track ? track.artist : ""
   readonly property string artUrl: track ? track.artUrl : ""
 
+  // The cover, fetched and checked before anything decodes it: never more
+  // than 2 MB, and at most 2048 pixels a side.
+  CoverLoader {
+    id: cover
+    url: root.showsTrack || root.popupOpen ? root.artUrl : ""
+  }
+
   function togglePlaying() {
     if (!player) return
     if (player.canTogglePlaying) player.togglePlaying()
@@ -228,7 +235,7 @@ BarWidget {
         anchors.fill: parent
         crop: true
         cache: false
-        url: root.showsTrack ? root.artUrl : ""
+        url: root.showsTrack ? cover.source : ""
       }
     }
 
@@ -285,7 +292,7 @@ BarWidget {
       artist: root.artist
       album: root.track ? root.track.album : ""
       // The card exists on every monitor, so it only loads the cover when open.
-      artUrl: popup.visible ? root.artUrl : ""
+      artUrl: popup.visible ? cover.source : ""
       playing: root.playing
       position: root.position
       length: root.player && root.player.lengthSupported ? root.player.length : 0
